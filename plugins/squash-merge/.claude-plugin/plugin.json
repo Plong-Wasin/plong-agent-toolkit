@@ -1,0 +1,7 @@
+{
+  "name": "squash-merge",
+  "description": "Squash-merge a GitHub PR with gh and delete its remote branch, only when required checks pass and the merge state is clean",
+  "author": {
+    "name": "plong"
+  }
+}
