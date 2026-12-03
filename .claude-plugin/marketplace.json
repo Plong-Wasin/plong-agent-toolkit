@@ -48,6 +48,11 @@
       "description": "Shared host lock for local and Docker Laravel/PHPUnit/ParaTest/Pest runs. Queues the complete command through one runner and accepts legacy host flock commands using the same lock. Replaces php-test-lock-hook; also supports Codex hook input."
     },
     {
+      "name": "test-runner-policy",
+      "source": "./plugins/test-runner-policy",
+      "description": "One PreToolUse(Bash) hook that enforces a test-run policy for any framework: queues runs behind named exclusive or shared locks, requires or forbids flags per rule, and blocks with the exact corrected command. Config in .test-runner-policy.json; defaults reproduce laravel-test-lock plus a --parallel --processes=8 requirement for artisan test. Supports Claude Code and Codex."
+    },
+    {
       "name": "laravel-worktree-bootstrap",
       "source": "./plugins/laravel-worktree-bootstrap",
       "description": "Prepare a Laravel Git worktree with local vendor dependencies, .env.testing, and required ignored runtime files"

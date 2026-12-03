@@ -38,6 +38,8 @@
   "plugins/scrutinize/.codex-plugin/plugin.json",
   "plugins/squash-merge/.claude-plugin/plugin.json",
   "plugins/squash-merge/.codex-plugin/plugin.json",
+  "plugins/test-runner-policy/.claude-plugin/plugin.json",
+  "plugins/test-runner-policy/.codex-plugin/plugin.json",
   "plugins/ui-review/.claude-plugin/plugin.json",
   "plugins/ui-review/.codex-plugin/plugin.json",
   "plugins/usage-guard-hook/.claude-plugin/plugin.json"

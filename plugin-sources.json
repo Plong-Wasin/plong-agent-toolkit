@@ -115,6 +115,35 @@
       ]
     },
     {
+      "name": "test-runner-policy",
+      "description": "One PreToolUse(Bash) hook that enforces a test-run policy for any framework: queues runs behind named exclusive or shared locks, requires or forbids flags per rule, and blocks with the exact corrected command. Config in .test-runner-policy.json; defaults reproduce laravel-test-lock plus a --parallel --processes=8 requirement for artisan test. Supports Claude Code and Codex.",
+      "hooks": {
+        "PreToolUse": [
+          {
+            "matcher": "Bash",
+            "hooks": [
+              {
+                "type": "command",
+                "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hook-scripts/test-runner-policy.sh\"",
+                "timeout": 10,
+                "statusMessage": "test-runner-policy: Check test run policy"
+              }
+            ]
+          }
+        ]
+      },
+      "clients": [
+        "claude",
+        "codex"
+      ],
+      "files": [
+        "hook-scripts/test-runner-policy.sh",
+        "hook-scripts/test-runner-policy-check.py",
+        "hook-scripts/test-runner-policy-run.sh",
+        "hook-scripts/_shell_command_scan.py"
+      ]
+    },
+    {
       "name": "laravel-worktree-bootstrap",
       "description": "Prepare a Laravel Git worktree with local vendor dependencies, .env.testing, and required ignored runtime files",
       "skills": [
