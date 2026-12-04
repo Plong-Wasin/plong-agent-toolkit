@@ -12,6 +12,8 @@
 #   - UserPromptSubmit: blocks the prompt before it reaches the model.
 #   - PreToolUse:       denies the tool call and ends the turn (continue:false).
 # usage-guard-resume.sh then wakes the open session once the limit clears.
+# A blocked prompt never reaches the model, so every one is kept and handed over
+# with the wake or with the next prompt that passes, whichever comes first.
 #
 # The usage endpoint is itself rate limited. Every session shares one cache and
 # one lock, so it is called at most once per TTL however many sessions run. On
@@ -33,10 +35,52 @@
 #   CLAUDE_USAGE_GUARD_MAX_STALE          oldest usable cache, seconds  (default 600)
 #   CLAUDE_USAGE_GUARD_FAIL_CLOSED        1 = block when usage is unknown (default 0)
 #   CLAUDE_USAGE_GUARD_DISABLE            1 = skip every check
-INPUT=$(cat)
-EVENT=$(echo "$INPUT" | jq -r '.hook_event_name // empty')
+# "--take-prompts <session>" is how usage-guard-resume.sh collects the kept ones.
+if [ "${1:-}" = "--take-prompts" ]; then
+  INPUT="{}"; EVENT=""; SESSION="$2"
+else
+  INPUT=$(cat)
+  EVENT=$(echo "$INPUT" | jq -r '.hook_event_name // empty')
+  SESSION=$(echo "$INPUT" | jq -r '.session_id // empty')
+fi
+SESSION=$(printf '%s' "$SESSION" | tr -cd 'A-Za-z0-9_-')
 
-[ "${CLAUDE_USAGE_GUARD_DISABLE:-0}" = "1" ] && { echo '{}'; exit 0; }
+# One cache per profile: each CLAUDE_CONFIG_DIR can be a different account, and
+# its usage, backoff and statusline snapshots must not leak into another's.
+CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+PROFILE_KEY=$(printf '%s' "$CONFIG_DIR" | cksum | cut -d' ' -f1)
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/claude-usage-guard/$PROFILE_KEY"
+PENDING="$CACHE_DIR/resume/$SESSION.prompts" # one JSON object per blocked prompt
+
+# Prints the kept prompts once: the rename lets only one caller have them.
+take_prompts() {
+  local taken="$PENDING.$$"
+  [ -n "$SESSION" ] && mv "$PENDING" "$taken" 2>/dev/null || return 0
+  echo "These messages from the user were blocked by usage-guard and have not reached you. Answer them, oldest first:"
+  jq -r '"--- blocked message, sent \(.at) ---\n\(.prompt)"' "$taken"
+  if grep -q '\[Image #' "$taken"; then
+    echo "Images in blocked messages were not kept: [Image #N] is only a placeholder. Unless you can find the file (Orca saves pastes as /tmp/orca-paste-<epoch ms>-*), ask the user to send it again."
+  fi
+  rm -f "${taken:?}"
+}
+
+if [ "${1:-}" = "--take-prompts" ]; then
+  take_prompts
+  exit 0
+fi
+
+# Every way of letting an event through. $1 is an optional message for the user.
+allow() {
+  local context=""
+  [ "$EVENT" = "UserPromptSubmit" ] && context=$(take_prompts)
+  jq -nc --arg m "${1:-}" --arg c "$context" '
+    (if $m == "" then {} else {systemMessage: $m} end)
+    + (if $c == "" then {} else
+        {hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}} end)'
+  exit 0
+}
+
+[ "${CLAUDE_USAGE_GUARD_DISABLE:-0}" = "1" ] && allow
 
 # Percentages may be decimals (92.5). A threshold that is not a number falls back
 # to its default, so a typo never blocks (or never warns) by accident.
@@ -51,14 +95,10 @@ STATUSLINE_FRESH="${CLAUDE_USAGE_GUARD_STATUSLINE_FRESH:-120}"
 MAX_STALE="${CLAUDE_USAGE_GUARD_MAX_STALE:-600}"
 FAIL_CLOSED="${CLAUDE_USAGE_GUARD_FAIL_CLOSED:-0}"
 
-# One cache per profile: each CLAUDE_CONFIG_DIR can be a different account, and
-# its usage, backoff and statusline snapshots must not leak into another's.
-PROFILE_KEY=$(printf '%s' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" | cksum | cut -d' ' -f1)
-CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/claude-usage-guard/$PROFILE_KEY"
 CACHE="$CACHE_DIR/usage.json"
 SNAP_DIR="$CACHE_DIR/statusline"  # one snapshot per session, written by statusline-tee.sh
 BACKOFF="$CACHE_DIR/backoff"   # "<retry-at epoch> <consecutive failures> <reason>"
-CREDS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json"
+CREDS="$CONFIG_DIR/.credentials.json"
 mkdir -p "$CACHE_DIR"
 
 now() { date +%s; }
@@ -161,6 +201,13 @@ block() {
   [ -n "${CLAUDE_USAGE_GUARD_INFO:-}" ] && echo "${2:-unknown} ${3:-}" > "$CLAUDE_USAGE_GUARD_INFO"
   case "$EVENT" in
     UserPromptSubmit)
+      if [ -n "$SESSION" ]; then
+        mkdir -p "$CACHE_DIR/resume"
+        echo "$INPUT" | jq -c --arg at "$(date '+%Y-%m-%d %H:%M:%S %z')" \
+          'select(.prompt) | {at: $at, prompt}' >> "$PENDING"
+        msg="$msg This message is kept and reaches the model once the limit clears."
+        [[ "$INPUT" == *"[Image #"* ]] && msg="$msg Its images are not kept: send them again later."
+      fi
       jq -n --arg m "$msg" '{decision: "block", reason: $m}' ;;
     PreToolUse)
       jq -n --arg m "$msg" '{
@@ -220,8 +267,7 @@ if [ -z "$SL_LIMITS" ] && [ -z "$API_LIMITS" ]; then
   if [ "$FAIL_CLOSED" = "1" ]; then
     block "usage-guard: could not read plan usage (${reason}), blocking because CLAUDE_USAGE_GUARD_FAIL_CLOSED=1."
   fi
-  jq -n --arg m "usage-guard: could not read plan usage (${reason}); continuing unchecked." '{systemMessage: $m}'
-  exit 0
+  allow "usage-guard: could not read plan usage (${reason}); continuing unchecked."
 fi
 
 # Per limit, keep the newest reading (the higher one on a tie). Limits only the
@@ -271,9 +317,8 @@ if [ "$EVENT" = "UserPromptSubmit" ]; then
     ' "$CACHE")
     JOINED=$(printf '%s; ' "${WARNINGS[@]}")
     MSG="usage-guard: ${JOINED%; }. Extra usage spent this month: ${SPENT}."
-    jq -n --arg m "$MSG" '{systemMessage: $m}'
-    exit 0
+    allow "$MSG"
   fi
 fi
 
-echo '{}'
+allow

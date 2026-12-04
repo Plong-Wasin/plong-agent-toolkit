@@ -27,12 +27,16 @@ CONFIG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 PROFILE_KEY=$(printf '%s' "$CONFIG_DIR" | cksum | cut -d' ' -f1)
 STATE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/claude-usage-guard/$PROFILE_KEY/resume"
 ARMED="$STATE_DIR/$SESSION.armed"   # exists while a wake is still wanted
-PROMPT="$STATE_DIR/$SESSION.prompt" # the last prompt the guard blocked
 INFO="$STATE_DIR/$SESSION.$$.info"  # "<kind> <resets_at>" of the current block
 
-disarm() { rm -f "${ARMED:?}" "${PROMPT:?}"; }
+disarm() { rm -f "${ARMED:?}"; }
 stand_down() { disarm; exit 0; }
-[ "$EVENT" = "SessionEnd" ] && stand_down
+if [ "$EVENT" = "SessionEnd" ]; then
+  # /clear drops the conversation, so its blocked prompts go too. After an exit
+  # they wait for claude --resume.
+  [ "$(jq -r '.reason // empty' <<< "$INPUT")" = "clear" ] && bash "$GUARD" --take-prompts "$SESSION" >/dev/null
+  stand_down
+fi
 
 # Claude Code is the first ancestor that is not a shell.
 OWNER=$PPID
@@ -88,7 +92,6 @@ check
 [ "$STATE" = "blocked" ] || stand_down
 wanted || stand_down
 
-[ "$EVENT" = "UserPromptSubmit" ] && jq -r '.prompt // empty' <<< "$INPUT" > "$PROMPT"
 touch "$ARMED"
 exec 9>"$STATE_DIR/$SESSION.lock"
 flock -n 9 || exit 0
@@ -115,10 +118,7 @@ done
 [ -f "$ARMED" ] || exit 0
 {
   echo "usage-guard: the plan limit no longer blocks this session. Continue the work that was interrupted, repeating any tool call that was denied."
-  if [ -s "$PROMPT" ]; then
-    echo "This prompt from the user was blocked and has not been answered yet:"
-    cat "$PROMPT"
-  fi
+  bash "$GUARD" --take-prompts "$SESSION"
 } >&2
 disarm
 exit 2

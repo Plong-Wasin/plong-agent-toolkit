@@ -11,6 +11,7 @@ from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "plugins/usage-guard-hook/hook-scripts"
 WAITER = SCRIPTS / "usage-guard-resume.sh"
+GUARD = SCRIPTS / "usage-guard.sh"
 
 
 class ResumeTest(unittest.TestCase):
@@ -82,12 +83,55 @@ class ResumeTest(unittest.TestCase):
         self.assertIsNone(proc.poll())
         self.assertEqual(self.finish(proc)[0], 2)
 
-    def test_returns_the_blocked_prompt(self):
+    def guard(self, prompt):
+        data = {"hook_event_name": "UserPromptSubmit", "session_id": "s1", "prompt": prompt}
+        out = subprocess.run(
+            ["bash", str(GUARD)], env=self.env, input=json.dumps(data),
+            capture_output=True, text=True, check=True,
+        ).stdout
+        return json.loads(out)
+
+    def context(self, result):
+        return result.get("hookSpecificOutput", {}).get("additionalContext", "")
+
+    def test_wake_returns_every_blocked_prompt_in_order(self):
         self.usage(99)
+        self.guard("fix the login bug")
         proc = self.start("UserPromptSubmit", prompt="fix the login bug")
         self.assert_waiting(proc)
+        self.guard("also\nadd a test")
         self.usage(5)
-        self.assertIn("fix the login bug", self.finish(proc)[1])
+        err = self.finish(proc)[1]
+        self.assertLess(err.index("fix the login bug"), err.index("also\nadd a test"))
+        self.assertEqual(self.context(self.guard("next")), "")
+
+    def test_next_prompt_that_passes_carries_the_blocked_ones_once(self):
+        self.usage(99)
+        self.guard("first")
+        self.guard("second")
+        self.usage(5)
+        context = self.context(self.guard("third"))
+        self.assertIn("first", context)
+        self.assertIn("second", context)
+        self.assertEqual(self.context(self.guard("fourth")), "")
+
+    def test_blocked_image_is_reported_as_lost(self):
+        self.usage(99)
+        self.assertIn("images are not kept", self.guard("[Image #1] look")["reason"])
+        self.usage(5)
+        self.assertIn("were not kept", self.context(self.guard("next")))
+
+    def test_blocked_prompts_survive_exit_but_not_clear(self):
+        self.usage(99)
+        self.guard("keep me")
+        self.finish(self.start("SessionEnd", reason="prompt_input_exit"))
+        self.usage(5)
+        self.assertIn("keep me", self.context(self.guard("back")))
+        self.usage(99)
+        self.guard("drop me")
+        self.finish(self.start("SessionEnd", reason="clear"))
+        self.usage(5)
+        self.assertEqual(self.context(self.guard("fresh")), "")
 
     def test_stands_down_when_the_session_works_again(self):
         self.usage(99)
