@@ -65,7 +65,7 @@
     {
       "name": "usage-guard-hook",
       "source": "./plugins/usage-guard-hook",
-      "description": "Stop prompts and tool calls when a claude.ai plan limit (5-hour or weekly) reaches its threshold, so work never spills into paid extra-usage credits. Reads usage from the usage endpoint and, after the one-time usage-guard-statusline skill, from the statusline too"
+      "description": "Stop prompts and tool calls when a claude.ai plan limit (5-hour or weekly) reaches its threshold, so work never spills into paid extra-usage credits. Reads usage from the usage endpoint and, after the one-time usage-guard-statusline skill, from the statusline too. An open interactive session resumes by itself when the 5-hour limit clears"
     },
     {
       "name": "account-fallback",

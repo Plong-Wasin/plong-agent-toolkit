@@ -183,7 +183,7 @@
     },
     {
       "name": "usage-guard-hook",
-      "description": "Stop prompts and tool calls when a claude.ai plan limit (5-hour or weekly) reaches its threshold, so work never spills into paid extra-usage credits. Reads usage from the usage endpoint and, after the one-time usage-guard-statusline skill, from the statusline too",
+      "description": "Stop prompts and tool calls when a claude.ai plan limit (5-hour or weekly) reaches its threshold, so work never spills into paid extra-usage credits. Reads usage from the usage endpoint and, after the one-time usage-guard-statusline skill, from the statusline too. An open interactive session resumes by itself when the 5-hour limit clears",
       "hooks": {
         "UserPromptSubmit": [
           {
@@ -192,6 +192,12 @@
                 "type": "command",
                 "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hook-scripts/usage-guard.sh\"",
                 "timeout": 20
+              },
+              {
+                "type": "command",
+                "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hook-scripts/usage-guard-resume.sh\"",
+                "asyncRewake": true,
+                "timeout": 604800
               }
             ]
           }
@@ -204,6 +210,12 @@
                 "type": "command",
                 "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hook-scripts/usage-guard.sh\"",
                 "timeout": 20
+              },
+              {
+                "type": "command",
+                "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hook-scripts/usage-guard-resume.sh\"",
+                "asyncRewake": true,
+                "timeout": 604800
               }
             ]
           }
@@ -218,6 +230,17 @@
               }
             ]
           }
+        ],
+        "SessionEnd": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "bash \"${CLAUDE_PLUGIN_ROOT}/hook-scripts/usage-guard-resume.sh\"",
+                "timeout": 10
+              }
+            ]
+          }
         ]
       },
       "skills": [
@@ -228,7 +251,8 @@
       ],
       "compatibilityNote": "Reads Claude subscription credentials and statusline usage.",
       "files": [
-        "hook-scripts/usage-guard.sh"
+        "hook-scripts/usage-guard.sh",
+        "hook-scripts/usage-guard-resume.sh"
       ]
     },
     {

@@ -11,6 +11,7 @@
 # When a limit is at or above its threshold:
 #   - UserPromptSubmit: blocks the prompt before it reaches the model.
 #   - PreToolUse:       denies the tool call and ends the turn (continue:false).
+# usage-guard-resume.sh then wakes the open session once the limit clears.
 #
 # The usage endpoint is itself rate limited. Every session shares one cache and
 # one lock, so it is called at most once per TTL however many sessions run. On
@@ -154,8 +155,10 @@ statusline_limits() {
   done | jq -sc 'if length == 0 then empty else . end'
 }
 
+# $2 and $3 (kind, reset time) are for usage-guard-resume.sh.
 block() {
   local msg="$1"
+  [ -n "${CLAUDE_USAGE_GUARD_INFO:-}" ] && echo "${2:-unknown} ${3:-}" > "$CLAUDE_USAGE_GUARD_INFO"
   case "$EVENT" in
     UserPromptSubmit)
       jq -n --arg m "$msg" '{decision: "block", reason: $m}' ;;
@@ -246,10 +249,10 @@ ge() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 >= b + 0) }'; }
 pct() { awk -v a="$1" 'BEGIN { printf "%.1f", a }' | sed 's/\.0$//'; }
 
 if ge "$S_PCT" "$SESSION_THRESHOLD"; then
-  block "usage-guard: 5-hour limit (${S_NAME}) at $(pct "$S_PCT")% (threshold ${SESSION_THRESHOLD}%). Stopped so extra-usage credits are not spent. Resets ${S_AT:-later}. Set CLAUDE_USAGE_GUARD_DISABLE=1 to override."
+  block "usage-guard: 5-hour limit (${S_NAME}) at $(pct "$S_PCT")% (threshold ${SESSION_THRESHOLD}%). Stopped so extra-usage credits are not spent. Resets ${S_AT:-later}. Set CLAUDE_USAGE_GUARD_DISABLE=1 to override." session "$S_RESETS"
 fi
 if ge "$W_PCT" "$WEEKLY_THRESHOLD"; then
-  block "usage-guard: weekly limit (${W_NAME}) at $(pct "$W_PCT")% (threshold ${WEEKLY_THRESHOLD}%). Stopped so extra-usage credits are not spent. Resets ${W_AT:-later}. Set CLAUDE_USAGE_GUARD_DISABLE=1 to override."
+  block "usage-guard: weekly limit (${W_NAME}) at $(pct "$W_PCT")% (threshold ${WEEKLY_THRESHOLD}%). Stopped so extra-usage credits are not spent. Resets ${W_AT:-later}. Set CLAUDE_USAGE_GUARD_DISABLE=1 to override." weekly "$W_RESETS"
 fi
 
 # True when warnings are on and the level is a number the percent has reached.
