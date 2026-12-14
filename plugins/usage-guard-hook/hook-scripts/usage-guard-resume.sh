@@ -17,6 +17,11 @@
 #   CLAUDE_USAGE_GUARD_RESUME_POLL   seconds between checks (default 60)
 #   CLAUDE_USAGE_GUARD_RESUME_GRACE  seconds after the reset time before an
 #                                    unreadable usage counts as reset (default 60)
+#   CLAUDE_USAGE_GUARD_RESUME_MARGIN points under the threshold the usage must fall
+#                                    before the waiter wakes the session ahead of the
+#                                    reset time (default 3, 0 = wake as soon as the guard
+#                                    lets a call through). A wake at 98% against a 99%
+#                                    threshold is stopped again by its own next turn.
 INPUT=$(cat)
 EVENT=$(jq -r '.hook_event_name // empty' <<< "$INPUT")
 SESSION=$(jq -r '.session_id // empty' <<< "$INPUT" | tr -cd 'A-Za-z0-9_-')
@@ -87,6 +92,7 @@ wanted() {
 
 mkdir -p "$STATE_DIR"
 KIND=""; RESETS=""
+STOPPED_AT=$(date '+%Y-%m-%d %H:%M')
 check
 # The guard lets this call through, so the session is working again.
 [ "$STATE" = "blocked" ] || stand_down
@@ -96,6 +102,27 @@ touch "$ARMED"
 exec 9>"$STATE_DIR/$SESSION.lock"
 flock -n 9 || exit 0
 
+# Usage under the threshold by at least the margin, as "<pct> <threshold>", or nothing when it is not.
+# Only asked for ahead of the reset time; after it the usage is back to normal.
+under_margin() {
+  local status s_pct s_resets w_pct w_resets pct threshold default margin
+  status=$(bash "$GUARD" --status) || return 1
+  read -r s_pct s_resets w_pct w_resets <<< "$status"
+  [[ "$s_pct" =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
+  if [ "$KIND" = "weekly" ]; then
+    pct=$w_pct; threshold="${CLAUDE_USAGE_GUARD_WEEKLY_THRESHOLD:-}"; default=95
+  else
+    pct=$s_pct; threshold="${CLAUDE_USAGE_GUARD_SESSION_THRESHOLD:-}"; default=93
+  fi
+  [[ "$threshold" =~ ^[0-9]+(\.[0-9]+)?$ ]] || threshold=$default
+  margin="${CLAUDE_USAGE_GUARD_RESUME_MARGIN:-3}"
+  [[ "$margin" =~ ^[0-9]+(\.[0-9]+)?$ ]] || margin=3
+  awk -v p="$pct" -v t="$threshold" -v m="$margin" 'BEGIN { exit !(p + 0 <= t - m) }' || return 1
+  echo "$pct $threshold $margin"
+}
+
+# Why the loop ended, for the wake message: reset, below, unreadable or disabled.
+WHY=""; WHY_DETAIL=""
 RESET_EPOCH=0
 while :; do
   [ -n "$RESETS" ] && RESET_EPOCH=$(date -d "$RESETS" +%s 2>/dev/null || echo 0)
@@ -104,20 +131,44 @@ while :; do
   [ -f "$ARMED" ] || exit 0
   kill -0 "$OWNER" 2>/dev/null || stand_down
   reload_settings
-  [ "${CLAUDE_USAGE_GUARD_DISABLE:-0}" = "1" ] && break
+  if [ "${CLAUDE_USAGE_GUARD_DISABLE:-0}" = "1" ]; then WHY=disabled; break; fi
   check
-  [ "$STATE" = "open" ] && break
-  if [ "$STATE" = "blocked" ]; then
+  if [ "$STATE" = "open" ]; then
+    if [ "$RESET_EPOCH" -gt 0 ] && [ "$(date +%s)" -lt "$RESET_EPOCH" ]; then
+      # Ahead of the reset time the guard only says the usage is under the threshold, not that
+      # it will stay there: wake only when it is under by the margin.
+      if WHY_DETAIL=$(under_margin); then WHY=below; break; fi
+    else
+      WHY=reset; break
+    fi
+  elif [ "$STATE" = "blocked" ]; then
     wanted || stand_down
   elif [ "$RESET_EPOCH" -gt 0 ] \
     && [ "$(date +%s)" -ge $(( RESET_EPOCH + ${CLAUDE_USAGE_GUARD_RESUME_GRACE:-60} )) ]; then
-    break
+    WHY=unreadable; break
   fi
 done
 
 [ -f "$ARMED" ] || exit 0
+NOW=$(date '+%Y-%m-%d %H:%M')
+RESET_AT=""
+[ "$RESET_EPOCH" -gt 0 ] && RESET_AT=$(date -d "@$RESET_EPOCH" '+%Y-%m-%d %H:%M')
+case "$WHY" in
+  below)
+    read -r PCT THRESHOLD MARGIN <<< "$WHY_DETAIL"
+    REASON="Usage fell to ${PCT}%, at least ${MARGIN} points under the ${THRESHOLD}% threshold, before the reset at ${RESET_AT:-an unknown time}. It can reach the threshold again if the work uses more: if a call is denied again, end your turn and wait for the next usage-guard wake message." ;;
+  reset)
+    REASON="The limit reset at ${RESET_AT:-an unknown time}, so usage is back to normal." ;;
+  unreadable)
+    REASON="Usage could not be read, and the reset time ${RESET_AT} has passed." ;;
+  disabled)
+    REASON="The guard was turned off for this session (CLAUDE_USAGE_GUARD_DISABLE=1)." ;;
+  *)
+    REASON="" ;;
+esac
 {
-  echo "usage-guard: the plan limit no longer blocks this session. Continue the work that was interrupted, repeating any tool call that was denied."
+  echo "usage-guard: the plan limit no longer blocks this session. It is now ${NOW}; this session was stopped at ${STOPPED_AT}${RESET_AT:+ (limit reset time ${RESET_AT})}. ${REASON}"
+  echo "Continue the work that was interrupted, repeating any tool call that was denied. A usage-guard denial you saw earlier was true when it was written and is now old: compare its time with the time above. If a call is denied again, end your turn and wait for the next usage-guard wake message; do not ask the user to override the guard."
   bash "$GUARD" --take-prompts "$SESSION"
 } >&2
 disarm

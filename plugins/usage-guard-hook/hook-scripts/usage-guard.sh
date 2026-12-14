@@ -36,8 +36,13 @@
 #   CLAUDE_USAGE_GUARD_FAIL_CLOSED        1 = block when usage is unknown (default 0)
 #   CLAUDE_USAGE_GUARD_DISABLE            1 = skip every check
 # "--take-prompts <session>" is how usage-guard-resume.sh collects the kept ones.
+# "--status" prints "<5-hour %> <its reset time or -> <weekly %> <its reset time or ->", or "unknown",
+# so the waiter can tell how far under the threshold the usage is.
+STATUS_ONLY=""
 if [ "${1:-}" = "--take-prompts" ]; then
   INPUT="{}"; EVENT=""; SESSION="$2"
+elif [ "${1:-}" = "--status" ]; then
+  INPUT="{}"; EVENT=""; SESSION=""; STATUS_ONLY=1
 else
   INPUT=$(cat)
   EVENT=$(echo "$INPUT" | jq -r '.hook_event_name // empty')
@@ -210,6 +215,8 @@ block() {
       fi
       jq -n --arg m "$msg" '{decision: "block", reason: $m}' ;;
     PreToolUse)
+      # The model reads this too: give it the time to compare with the reset time, and say what happens next.
+      msg="$msg Now $(date '+%Y-%m-%d %H:%M'). This session resumes by itself when the limit clears; a wake message from usage-guard then says so and gives the time. Until it arrives, end your turn: do not retry and do not ask the user to override."
       jq -n --arg m "$msg" '{
         continue: false,
         stopReason: $m,
@@ -248,7 +255,11 @@ fi
 # ones so the two can be compared. A locked limit counts as 100%.
 API_LIMITS=""
 if [ "$(cache_age)" -le "$MAX_STALE" ]; then
-  API_LIMITS=$(jq -c --argjson at "$(mtime "$CACHE")" '
+  # A limit whose reset time has passed is from the previous window, as for the statusline: skip it,
+  # so a cache written just before the reset does not keep blocking after it. An unparsable time is kept.
+  API_LIMITS=$(jq -c --argjson at "$(mtime "$CACHE")" --argjson now "$(now)" '
+    def current: . as $l | if ($l.resets // null) == null then true
+      else (try (($l.resets | sub("\\.[0-9]+"; "") | sub("\\+00:00$"; "Z") | fromdateiso8601) > $now) catch true) end;
     def kind(n): if (n | test("session|five_hour")) then "session" else "weekly" end;
     def norm(n): {"session": "five_hour", "weekly_all": "seven_day"}[n] // n;
     [ (.limits // [])[] | select(.percent != null)
@@ -258,11 +269,13 @@ if [ "$(cache_age)" -le "$MAX_STALE" ]; then
         | {name: .key, kind: kind(.key),
            pct: (if .value.locked_reason != null then 100 else .value.utilization end),
            resets: .value.resets_at} ]
+    | map(select(current))
     | group_by(.name) | map(max_by(.pct) + {at: $at, source: "api"})
   ' "$CACHE")
 fi
 
 if [ -z "$SL_LIMITS" ] && [ -z "$API_LIMITS" ]; then
+  [ -n "$STATUS_ONLY" ] && { echo unknown; exit 0; }
   reason=$(backoff_field 3 unknown)
   if [ "$FAIL_CLOSED" = "1" ]; then
     block "usage-guard: could not read plan usage (${reason}), blocking because CLAUDE_USAGE_GUARD_FAIL_CLOSED=1."
@@ -288,6 +301,11 @@ fmt_time() { [ -n "$1" ] && date -d "$1" '+%Y-%m-%d %H:%M' 2>/dev/null; }
 read -r S_PCT S_NAME S_RESETS <<< "$(worst session)"
 read -r W_PCT W_NAME W_RESETS <<< "$(worst weekly)"
 S_AT=$(fmt_time "$S_RESETS"); W_AT=$(fmt_time "$W_RESETS")
+
+if [ -n "$STATUS_ONLY" ]; then
+  echo "$S_PCT ${S_RESETS:--} $W_PCT ${W_RESETS:--}"
+  exit 0
+fi
 
 # True when the first number is at or above the second (decimals allowed).
 ge() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 >= b + 0) }'; }

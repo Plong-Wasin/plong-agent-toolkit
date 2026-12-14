@@ -75,7 +75,7 @@ class ResumeTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("Continue", err)
 
-    def test_wakes_after_the_reset_time_only_when_usage_is_unreadable(self):
+    def test_wakes_after_the_reset_time_when_usage_is_unreadable(self):
         self.usage(99, resets_in=4)
         proc = self.start()
         self.assert_waiting(proc)
@@ -169,9 +169,69 @@ class ResumeTest(unittest.TestCase):
         self.usage(95)
         proc = self.start()
         self.assert_waiting(proc)
-        settings = {"env": {"CLAUDE_USAGE_GUARD_SESSION_THRESHOLD": "98"}}
+        # 95% is under 99 by more than the 3-point margin, so the raised threshold wakes the session.
+        settings = {"env": {"CLAUDE_USAGE_GUARD_SESSION_THRESHOLD": "99"}}
         (self.config / "settings.json").write_text(json.dumps(settings))
         self.assertEqual(self.finish(proc)[0], 2)
+
+    def preToolUse(self):
+        data = {"hook_event_name": "PreToolUse", "session_id": "s2", "tool_name": "Bash"}
+        out = subprocess.run(
+            ["bash", str(GUARD)], env=self.env, input=json.dumps(data),
+            capture_output=True, text=True, check=True,
+        ).stdout
+        return json.loads(out) if out.strip() else {}
+
+    def test_does_not_wake_early_for_a_dip_inside_the_margin(self):
+        # The default threshold is 93 and the margin 3: a session that wakes at 92% is blocked again by its own next turn.
+        self.usage(95)
+        proc = self.start()
+        self.assert_waiting(proc)
+        self.usage(91)
+        self.assert_waiting(proc)
+        self.usage(80)
+        self.assertEqual(self.finish(proc)[0], 2)
+
+    def test_margin_zero_wakes_as_soon_as_the_guard_allows(self):
+        self.env["CLAUDE_USAGE_GUARD_RESUME_MARGIN"] = "0"
+        self.usage(95)
+        proc = self.start()
+        self.assert_waiting(proc)
+        self.usage(92)
+        self.assertEqual(self.finish(proc)[0], 2)
+
+    def test_early_wake_names_the_time_the_usage_and_the_reset(self):
+        self.usage(99, resets_in=3600)
+        proc = self.start()
+        self.assert_waiting(proc)
+        self.usage(80)
+        err = self.finish(proc)[1]
+        self.assertIn("It is now ", err)
+        self.assertIn("stopped at ", err)
+        self.assertIn("80%", err)
+        self.assertIn("before the reset at ", err)
+        self.assertIn("repeating any tool call that was denied", err)
+        self.assertIn("wait for the next usage-guard wake", err)
+
+    def test_wake_after_the_reset_says_the_limit_reset(self):
+        self.usage(99, resets_in=3)
+        proc = self.start()
+        code, err = self.finish(proc)
+        self.assertEqual(code, 2)
+        self.assertIn("The limit reset at ", err)
+        self.assertIn("It is now ", err)
+
+    def test_guard_ignores_a_cached_limit_whose_reset_time_has_passed(self):
+        self.usage(100, resets_in=-60)
+        self.assertEqual(self.preToolUse(), {})
+
+    def test_block_message_tells_the_model_the_time_and_that_a_wake_follows(self):
+        self.usage(100, resets_in=3600)
+        out = self.preToolUse()
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("Now ", reason)
+        self.assertIn("wake message", reason)
+        self.assertIn("do not retry", reason)
 
 
 if __name__ == "__main__":
