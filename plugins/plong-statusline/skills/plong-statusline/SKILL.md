@@ -1,6 +1,6 @@
 ---
 name: plong-statusline
-description: "Install plong's Claude Code statusline: model and effort, directory, git branch, context window %, and the 5-hour / weekly plan usage with reset times, turning red with a warning mark at 90%. Arguments: install (default), status, uninstall."
+description: "Install plong's Claude Code statusline: directory and git branch, then model and effort, context window %, plan and account email, and the 5-hour / weekly plan usage, turning red with a warning mark at 90%. Arguments: install (default), status, uninstall."
 argument-hint: "[install|status|uninstall]"
 disable-model-invocation: true
 ---
@@ -9,11 +9,14 @@ disable-model-invocation: true
 
 The user ran this command to change their own Claude Code statusline, so carry out the requested action instead of only describing it.
 
-The statusline renders one line:
+The statusline renders two lines:
 
 ```
-Opus 5.5 · high in my-repo (feature-x) ctx:42% 5h:78%→16:00 wk:74%→Sat 16:00
+my-repo (feature-x)
+Opus 5.5 · high | ctx:42% | max you@example.com | 5h:78%→16:00 | wk:74%→Sat 16:00
 ```
+
+The plan and email come from the active profile's own `.credentials.json` and `.claude.json` at run time (`$CLAUDE_CONFIG_DIR`, else `~/.claude`), so they follow an account switch. The weekly reset time shows only from 70% up.
 
 It needs `bash`, `jq`, `git`, and GNU `date`. The 5h / wk parts appear only when Claude Code receives plan usage, which happens with a claude.ai subscription.
 

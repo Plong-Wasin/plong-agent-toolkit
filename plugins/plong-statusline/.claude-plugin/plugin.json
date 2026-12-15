@@ -1,6 +1,6 @@
 {
   "name": "plong-statusline",
-  "description": "Plong's Claude Code statusline (model, effort, directory, git branch, context %, 5-hour / weekly plan usage), installed with /plong-statusline:plong-statusline",
+  "description": "Plong's Claude Code statusline (directory, git branch, model, effort, context %, plan and account, 5-hour / weekly plan usage), installed with /plong-statusline:plong-statusline",
   "author": {
     "name": "plong"
   },

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# Status line: model + reasoning effort, cwd, git branch, context window
-# usage, and Claude.ai rate limits (5h / weekly), when available.
+# Status line, two lines:
+#   1. directory (basename) and git branch
+#   2. model + effort | context % | plan and account email | 5h / weekly limits
+# The plan and email are read at run time from the active profile's own files
+# ($CLAUDE_CONFIG_DIR, else ~/.claude); tokens are never read or printed.
 
 input=$(cat)
 
@@ -56,22 +59,39 @@ RESET='\033[0m'
 # Usage percentage at/above this is considered "at limit" -> red + warning mark.
 WARN_THRESHOLD=90
 
-# 1. model + effort
+# Plan and account of the profile this session runs under.
+cfg="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+plan=""; email=""
+for f in "$cfg/.credentials.json" "$HOME/.claude/.credentials.json"; do
+    [ -r "$f" ] || continue
+    plan=$(jq -r '.claudeAiOauth.subscriptionType // empty' "$f" 2>/dev/null)
+    [ -n "$plan" ] && break
+done
+for f in "$cfg/.claude.json" "$HOME/.claude.json"; do
+    [ -r "$f" ] || continue
+    email=$(jq -r '.oauthAccount.emailAddress // empty' "$f" 2>/dev/null)
+    [ -n "$email" ] && break
+done
+
+# Line 1: directory and git branch.
+if [ -n "$dir_display" ]; then
+    printf "${BLUE}%s${RESET}" "$dir_display"
+fi
+if [ -n "$branch" ]; then
+    printf " ${DIM}(${YELLOW}%s${DIM})${RESET}" "$branch"
+fi
+printf "\n"
+
+# Line 2: parts joined with " | "; a part with no data is skipped.
+sep=""
+part() { printf "%b" "$sep"; sep=" ${DIM}|${RESET} "; }
+
 if [ -n "$model" ]; then
+    part
     printf "${GREEN}%s${RESET}" "$model"
     if [ -n "$effort_level" ]; then
         printf " ${DIM}\xc2\xb7${RESET} ${CYAN}%s${RESET}" "$effort_level"
     fi
-fi
-
-# 2. current directory
-if [ -n "$dir_display" ]; then
-    printf " ${DIM}in${RESET} ${BLUE}%s${RESET}" "$dir_display"
-fi
-
-# 3. git branch
-if [ -n "$branch" ]; then
-    printf " ${DIM}(${YELLOW}%s${DIM})${RESET}" "$branch"
 fi
 
 # Picks a color + optional "over limit" warning marker for a usage percentage.
@@ -87,21 +107,27 @@ pct_style() {
     fi
 }
 
-# 4. context window usage
 if [ -n "$ctx_used" ]; then
     ctx_fmt=$(printf '%.0f' "$ctx_used" 2>/dev/null)
     if [ -n "$ctx_fmt" ]; then
+        part
         pct_style "$ctx_fmt" "$MAGENTA"
-        printf " ${DIM}ctx:${RESET}${PCT_WARN}${PCT_COLOR}%s%%${RESET}" "$ctx_fmt"
+        printf "${DIM}ctx:${RESET}${PCT_WARN}${PCT_COLOR}%s%%${RESET}" "$ctx_fmt"
     fi
 fi
 
-# 5. five-hour rate limit
+if [ -n "$plan" ] || [ -n "$email" ]; then
+    part
+    [ -n "$plan" ] && printf "${CYAN}%s${RESET}" "$plan"
+    [ -n "$email" ] && printf " ${DIM}%s${RESET}" "$email"
+fi
+
 if [ -n "$five_used" ]; then
     five_fmt=$(printf '%.0f' "$five_used" 2>/dev/null)
     if [ -n "$five_fmt" ]; then
+        part
         pct_style "$five_fmt" "$YELLOW"
-        printf " ${DIM}5h:${RESET}${PCT_WARN}${PCT_COLOR}%s%%${RESET}" "$five_fmt"
+        printf "${DIM}5h:${RESET}${PCT_WARN}${PCT_COLOR}%s%%${RESET}" "$five_fmt"
         if [ -n "$five_reset" ]; then
             five_time=$(date -d "@$five_reset" +%H:%M 2>/dev/null)
             if [ -n "$five_time" ]; then
@@ -111,13 +137,14 @@ if [ -n "$five_used" ]; then
     fi
 fi
 
-# 6. weekly rate limit
+# The weekly reset time only matters when the week is close to full.
 if [ -n "$seven_used" ]; then
     seven_fmt=$(printf '%.0f' "$seven_used" 2>/dev/null)
     if [ -n "$seven_fmt" ]; then
+        part
         pct_style "$seven_fmt" "$YELLOW"
-        printf " ${DIM}wk:${RESET}${PCT_WARN}${PCT_COLOR}%s%%${RESET}" "$seven_fmt"
-        if [ -n "$seven_reset" ]; then
+        printf "${DIM}wk:${RESET}${PCT_WARN}${PCT_COLOR}%s%%${RESET}" "$seven_fmt"
+        if [ -n "$seven_reset" ] && [ "$seven_fmt" -ge 70 ]; then
             seven_time=$(date -d "@$seven_reset" +"%a %H:%M" 2>/dev/null)
             if [ -n "$seven_time" ]; then
                 printf "${DIM}\xe2\x86\x92${RESET}%s" "$seven_time"
