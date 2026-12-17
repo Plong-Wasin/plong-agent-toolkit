@@ -121,6 +121,11 @@
       "name": "squash-merge",
       "source": "./plugins/squash-merge",
       "description": "Squash-merge a GitHub PR with gh and delete its remote branch, only when required checks pass and the merge state is clean"
+    },
+    {
+      "name": "peer-compare",
+      "source": "./plugins/peer-compare",
+      "description": "Research how comparable products, open-source projects or standards solve the same problem, compare that with the user's own system, and recommend. Findings come from read primary sources, each marked verified, inferred or not found. Use when asked how others do it, to compare with competitors, or before choosing a design for a user-facing feature; also on /peer-compare."
     }
   ]
 }
