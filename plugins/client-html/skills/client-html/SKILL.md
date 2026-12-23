@@ -29,6 +29,7 @@ Lead with what the client gains and the proposed approach. Add only sections tha
 ## Build a portable document
 
 - Default to one standalone HTML file with UTF-8, a viewport declaration, inline CSS, and system fonts with suitable Thai fallback. Keep content and diagrams usable offline. Use HTML/CSS or inline SVG for simple flows; avoid a CDN renderer required to see the diagram.
+- When the page describes a screen that exists, show it. Look first for captures already taken during this work, and embed them as data URIs, cropped to the part that changed, each with a caption. Open each capture before using it: it must match the current version and show no real customer data. When a changed screen has no capture, take one or name the gap in the handoff.
 - Give diagrams enough space to read labels comfortably. Prefer full-width current/proposed diagrams stacked vertically for detailed comparisons; use side-by-side layouts only when labels remain readable. Include visible flow direction, captions, and text labels so color is not the only cue.
 - Use restrained styling, comfortable line height, responsive layout, and print CSS. Let wide tables wrap or scroll on small screens; avoid shrinking all content to fit. Print output should preserve content without clipping long sections.
 - Use the requested output path. When none is given, a descriptive filename in `/tmp` is a reasonable draft location. Copy to another location when requested and identify the delivered file clearly. Preparing the artifact does not authorize sending it to a client.
